@@ -1,0 +1,80 @@
+# Three-Tier Campus Network Lab
+
+A Cisco three-tier (core / distribution / access) campus network built in Packet Tracer. It covers redundant gateways, link aggregation, dynamic routing, NAT to an ISP, and layer-2 security.
+
+## Topology
+
+```
+                         ISP router
+                              |  203.0.113.0/30
+                         CoreRouter1
+                         /          \
+             172.21.1.0/30          173.21.1.0/30
+                       /              \
+   Server ---------- DSW1 ====Po1==== DSW2
+ (10.10.10.4)        /  | \  \        / | |  \
+                    (each access switch has one uplink to DSW1 and one to DSW2)
+              Access1  Access2  Access3  Access4
+              Finance  Cust.Svc    IT     Mgmt
+```
+
+![Topology](images/topology.png)
+
+| Layer | Devices |
+|---|---|
+| Edge | ISP router |
+| Core | CoreRouter1 |
+| Distribution | DSW1, DSW2 (layer 3 switches) |
+| Access | Access_Switch1 to Access_Switch4 |
+
+## Addressing
+
+### Routed links and loopbacks
+
+| Link | Side A | Side B |
+|---|---|---|
+| Core to DSW1 | CoreRouter1 `gig0/0` 172.21.1.2/30 | DSW1 `gig1/0/1` 172.21.1.1/30 |
+| Core to DSW2 | CoreRouter1 `gig0/1` 173.21.1.2/30 | DSW2 `gig1/0/1` 173.21.1.1/30 |
+| Core to ISP | CoreRouter1 `gig0/2` 203.0.113.2/30 | ISP 203.0.113.1/30 |
+
+Loopback 0: CoreRouter1 `1.1.1.1`, DSW2 `2.2.2.2`, DSW1 `3.3.3.3` (also used as OSPF router IDs).
+
+### VLANs
+
+| VLAN | Name | Subnet | DSW1 | DSW2 | HSRP VIP | HSRP active / STP root |
+|---|---|---|---|---|---|---|
+| 5 | Management | 10.10.10.0/29 | .1 | .2 | .3 | DSW2 |
+| 10 | Finance | 192.168.1.0/24 | .1 | .2 | .3 | DSW2 |
+| 15 | IT | 192.168.2.0/24 | .1 | .2 | .3 | DSW1 |
+| 20 | Customer_Support | 192.168.3.0/24 | .1 | .2 | .3 | DSW1 |
+| 899 | drop | none | | | | unused ports |
+| 999 | Link | none | | | | native VLAN on trunks |
+
+### Server (10.10.10.4, VLAN 5, on DSW1 `gig1/0/8`)
+
+Provides DHCP, NTP, RADIUS and syslog for the network. It is statically NAT-ed to `203.0.113.4`.
+
+## Port map
+
+| Device | Ports | Purpose |
+|---|---|---|
+| DSW1, DSW2 | `gig1/0/2-3` | LACP EtherChannel `Po1` between the distribution switches |
+| DSW1, DSW2 | `gig1/0/4-7` | Trunks to the four access switches |
+| DSW1 | `gig1/0/8` | Server (access, VLAN 5) |
+| DSW1, DSW2 | other ports | Shut down, VLAN 899 |
+| Access switches | `fa0/1-2` | Trunk uplinks to the distribution switches |
+| Access switches | `fa0/3` | Host port (Access_Switch1 VLAN 10, 2 VLAN 20, 3 VLAN 15, 4 VLAN 5) |
+| Access switches | `fa0/6-24`, `gig0/1-2` | Shut down, VLAN 899 (`fa0/4-5` intentionally left open) |
+
+## Features
+
+- **STP:** Rapid PVST+. DSW2 is root for VLANs 5 and 10, DSW1 for VLANs 15 and 20. Portfast and BPDU guard on host ports.
+- **VTP:** DSW1 and DSW2 are servers, access switches are clients, domain `Admin.com`.
+- **LACP:** 2-link EtherChannel between the distribution switches.
+- **HSRP:** per-VLAN gateways with load sharing between DSW1 and DSW2.
+- **OSPF:** single area 0 on the core and distribution layers. The core originates a default route. VLAN interfaces on DSW1 and DSW2 are passive except VLAN 5.
+- **NAT:** PAT (overload) for VLANs 10, 15 and 20 out of `gig0/2`, plus a static NAT for the server.
+- **DHCP:** relay on the VLAN interfaces to the server, DHCP snooping on the access switches.
+- **Dynamic ARP inspection:** on all VLANs, trusted on inter-switch and server ports.
+- **Port security:** host ports, maximum 3 MACs, violation restrict.
+- **Management:** SSH v2 only, local login plus RADIUS accounting, SSH access limited to the IT subnet (192.168.2.0/24), NTP with authentication, syslog to the server.
